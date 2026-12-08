@@ -2,18 +2,24 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  actOnFakeGokada,
   assignRider,
   completeTransaction,
   dispatchTransaction,
   getAdminTransactions,
+  getGokadaPanel,
   getTransactionHistory,
   overrideTransactionStatus,
+  sendToGokada,
+  takeBackFromGokada,
   verifyAdminTransaction,
 } from "@/services";
 import { ApiError } from "@/lib/api";
 import type {
   AdminStatusEvent,
   AdminTransactionSummary,
+  FakeGokadaAction,
+  GokadaPanel,
   PaginatedResult,
   TransactionListFilters,
 } from "@/types";
@@ -84,5 +90,47 @@ export function useTransactionHistory(reference: string | null) {
     queryKey: ["admin", "transactions", "history", reference],
     queryFn: () => getTransactionHistory(reference!),
     enabled: !!reference,
+  });
+}
+
+/** "Send to Gokada now". */
+export function useSendToGokada() {
+  return useLifecycleAction(sendToGokada);
+}
+
+/** Cancel the Gokada booking so one of our riders can take it — before pickup only. */
+export function useTakeBackFromGokada() {
+  return useLifecycleAction(takeBackFromGokada);
+}
+
+/** The dashboard's Gokada panel. Refreshed every minute, as the server reads the wallet. */
+export function useGokadaPanel() {
+  return useQuery<GokadaPanel>({
+    queryKey: ["admin", "gokada"],
+    queryFn: getGokadaPanel,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * Staging only: a fake Gokada step. Its webhook arrives a moment later and the server
+ * applies it, so the list is refreshed now and again shortly after.
+ */
+export function useFakeGokadaAction() {
+  const queryClient = useQueryClient();
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ["admin", "transactions"] });
+
+  return useMutation<
+    unknown,
+    ApiError,
+    { carrierReference: string; action: FakeGokadaAction }
+  >({
+    mutationFn: actOnFakeGokada,
+    onSuccess: () => {
+      void refresh();
+      setTimeout(() => void refresh(), 1500);
+    },
   });
 }

@@ -324,9 +324,18 @@ export interface AdminTransactionSummary {
   paidAt: string | null;
   createdAt: string;
   deliveryCode: string | null;
+  /** The code our rider tells each vendor at collection. Absent from an older server. */
+  collectionCode?: string | null;
+  /** How the buyer's delivery fee was set: QUOTE (Gokada's price) or FLAT. Absent from an older server. */
+  deliveryFeeSource?: "QUOTE" | "FLAT" | null;
   /** Who is carrying it. Null on a pickup, and on a delivery with no rider yet. */
   rider: { id: string; name: string; phone: string | null } | null;
   riderAssignedAt: string | null;
+  /**
+   * Gokada's side of a delivery: its booking, its rider, both codes and its charge. Null
+   * unless Gokada was booked or tried. Absent from an older server.
+   */
+  carrier?: AdminCarrierInfo | null;
   /** Where it was placed: the chat, a vendor's storefront, or by an admin. */
   source: CheckoutSource;
   /**
@@ -588,6 +597,46 @@ export interface AdminStatusEvent {
   createdAt: string;
 }
 
+/** Gokada's side of one delivery, as admin sees it. */
+export interface AdminCarrierInfo {
+  /** GOKADA, or OWN once taken back for one of our riders. */
+  name: "GOKADA" | "OWN";
+  reference: string | null;
+  /** BOOKING, BOOKING_UNKNOWN, or Gokada's state: BOOKED, ASSIGNED, AT_PICKUP, PICKED_UP, … */
+  state: string | null;
+  rawState: string | null;
+  attempts: number;
+  bookedAt: string | null;
+  courier: { name: string; phone: string | null; externalId: string | null } | null;
+  pickupCode: string | null;
+  dropoffCode: string | null;
+  trackingUrl?: string | null;
+  /** What Gokada charged. */
+  fee: number | null;
+  feeSource: string | null;
+}
+
+/** `GET /admin/deliveries/gokada` — the dashboard's Gokada panel. */
+export interface GokadaPanel {
+  enabled: boolean;
+  /** The stand-in Gokada (staging): the scenario buttons are offered. */
+  fake: boolean;
+  balance: number | null;
+  alertBelow: number | null;
+  low: boolean;
+  walletError: string | null;
+}
+
+/** The fake Gokada's scenario steps (staging only). */
+export type FakeGokadaAction =
+  | "assign"
+  | "arrive-pickup"
+  | "pick-up"
+  | "arrive-dropoff"
+  | "deliver"
+  | "cancel"
+  | "no-rider";
+
 export interface TransactionListFilters extends PaginationParams {
   status?: OrderStatus;
   /** Reference, buyer name or phone — matched server-side. */
@@ -599,6 +648,10 @@ export interface TransactionListFilters extends PaginationParams {
   source?: CheckoutSource;
   /** With a rider for hours and not delivered. */
   stuck?: boolean;
+  /** Who carries it. */
+  carrier?: "OWN" | "GOKADA" | "NONE";
+  /** Still waiting after Gokada gave up. */
+  carrierIssue?: "BOOKING_FAILED" | "NO_RIDER";
 }
 
 /** A rider as the roster lists them (`GET /admin/riders`). */

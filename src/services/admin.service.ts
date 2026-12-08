@@ -6,6 +6,8 @@ import type {
   AdminRider,
   AdminStatusEvent,
   AdminTransactionSummary,
+  FakeGokadaAction,
+  GokadaPanel,
   AdminUser,
   AdminVendorDetail,
   AdminVendorSummary,
@@ -192,6 +194,8 @@ export async function getAdminTransactions(
       needsRider: params.needsRider ? "true" : undefined,
       source: params.source,
       stuck: params.stuck ? "true" : undefined,
+      carrier: params.carrier,
+      carrierIssue: params.carrierIssue,
     })}`
   );
 }
@@ -345,6 +349,47 @@ export async function createRider(payload: CreateRiderPayload): Promise<AdminRid
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+// Gokada — the courier that carries deliveries alongside our own riders.
+
+/** On or off, fake or real, and the wallet with its low-balance warning. */
+export async function getGokadaPanel(): Promise<GokadaPanel> {
+  return request<GokadaPanel>("/admin/deliveries/gokada");
+}
+
+/** "Send to Gokada now": book at once, without waiting out our riders' head start. */
+export async function sendToGokada(
+  reference: string
+): Promise<AdminTransactionSummary> {
+  return request<AdminTransactionSummary>(
+    `/admin/transactions/${encodeURIComponent(reference)}/gokada`,
+    { method: "POST" }
+  );
+}
+
+/** Cancel the Gokada booking (before pickup) so one of our riders can take it. */
+export async function takeBackFromGokada(
+  reference: string
+): Promise<AdminTransactionSummary> {
+  return request<AdminTransactionSummary>(
+    `/admin/transactions/${encodeURIComponent(reference)}/gokada/take-back`,
+    { method: "POST" }
+  );
+}
+
+/**
+ * Staging only: move the fake Gokada's order one step — as if its rider had — and have
+ * it send the webhook Gokada would. `carrierReference` is Gokada's reference, not ours.
+ */
+export async function actOnFakeGokada(input: {
+  carrierReference: string;
+  action: FakeGokadaAction;
+}): Promise<unknown> {
+  return request<unknown>(
+    `/fake-gokada/control/orders/${encodeURIComponent(input.carrierReference)}/${input.action}`,
+    { method: "POST" }
+  );
 }
 
 /** Put a rider on a delivery, or replace the one on it. Required before dispatch. */
