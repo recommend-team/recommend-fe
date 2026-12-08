@@ -193,6 +193,8 @@ function Paid({
         </li>
       </ul>
 
+      {onItsWay && <RiderCard order={order} />}
+
       {onItsWay ? (
         <CodeCard code={order.deliveryCode!} />
       ) : delivery && !delivered ? (
@@ -220,7 +222,53 @@ function Paid({
   );
 }
 
-/** The six letters the rider asks for, big and copyable. */
+/**
+ * Who is bringing it, a call away, and the courier's live map when Recommend has
+ * turned it on.
+ */
+function RiderCard({ order }: { order: OrderStatusView }) {
+  if (!order.rider && !order.trackingUrl) return null;
+  return (
+    <div className="mt-4 rounded-2xl border border-gray-100 p-4">
+      {order.rider && (
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+              Your rider
+            </p>
+            <p className="truncate text-base font-bold text-gray-900">
+              {order.rider.name}
+            </p>
+          </div>
+          {order.rider.phone && (
+            <a
+              href={`tel:${order.rider.phone}`}
+              aria-label={`Call ${order.rider.name}`}
+              className="shrink-0 rounded-full bg-[#006837] px-4 py-2 text-sm font-bold text-white"
+            >
+              Call
+            </a>
+          )}
+        </div>
+      )}
+      {order.trackingUrl && (
+        <a
+          href={order.trackingUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`${order.rider ? "mt-3 " : ""}block text-sm font-bold text-[#C2410C] hover:underline`}
+        >
+          Track your rider →
+        </a>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The code the rider asks for, big and copyable — six letters from one of our riders,
+ * or four digits from a Gokada rider. The server sends whichever this delivery uses.
+ */
 function CodeCard({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   return (

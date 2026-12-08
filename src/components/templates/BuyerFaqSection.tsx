@@ -14,8 +14,9 @@ import { PICKUP_ENABLED } from "@/lib/features";
  * describes the WhatsApp flow.
  *
  * Every answer here is true of the product as built: pickup (while switched on — see
- * `lib/features`) costs nothing, delivery is one
- * flat fee shown before payment (`checkout.service.ts` → `deliveryFeeFor`), payment is
+ * `lib/features`) costs nothing, delivery is priced by distance from the vendor to the
+ * buyer — or one flat fee where it is not — and shown before payment
+ * (`checkout.service.ts` → `deliveryPriceFor`), payment is
  * Paystack, and the assistant hands a buyer to a person when it cannot help.
  */
 
@@ -29,8 +30,8 @@ export const BUYER_FAQS: { question: string; answer: string }[] = [
     question: "How much is delivery?",
     answer:
       PICKUP_ENABLED
-        ? "A flat delivery fee, shown in the chat before you pay — it's added at checkout once you choose delivery. Pickup is free."
-        : "A flat delivery fee, shown in the chat before you pay — it's added at checkout.",
+        ? "It depends on how far the vendor is from you. You see the exact fee before you pay — in the chat, or at checkout once you pick your address. Pickup is free."
+        : "It depends on how far the vendor is from you. You see the exact fee before you pay — in the chat, or at checkout once you pick your address.",
   },
   {
     question: "How do I pay? Is it safe?",
