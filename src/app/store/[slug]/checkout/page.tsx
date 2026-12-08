@@ -6,7 +6,13 @@ import { useCallback, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Lock } from "lucide-react";
-import { useCheckout, useStorefront, queryKeys } from "@/hooks";
+import {
+  useCheckout,
+  useDeliveryQuote,
+  useStorefront,
+  queryKeys,
+} from "@/hooks";
+import { deliveryLine } from "@/lib/delivery-fee";
 import { ApiError } from "@/lib/api";
 import {
   formatNaira,
@@ -124,6 +130,14 @@ export default function StoreCheckoutPage() {
   });
   const fulfillmentType = useWatch({ control, name: "fulfillmentType" });
   const typedEmail = useWatch({ control, name: "buyerEmail" });
+  // Priced by distance: ask what this cart costs to the picked address. A typed address
+  // has no pin, so it is charged the flat fee and nothing is asked.
+  const byDistance = data?.deliveryPricing === "BY_DISTANCE";
+  const quote = useDeliveryQuote(
+    cart.priced.items.map(toCheckoutLine),
+    picked?.token ?? null,
+    byDistance && fulfillmentType === "DELIVERY" && !typing,
+  );
 
   if (isLoading || !cart.loaded) {
     return (
@@ -149,8 +163,21 @@ export default function StoreCheckoutPage() {
   const { vendor } = data;
   const { priced } = cart;
   const delivery = fulfillmentType === "DELIVERY";
-  const deliveryFee = delivery ? (data.deliveryFee ?? 0) : 0;
-  const total = priced.goodsTotal + deliveryFee;
+  const fee = deliveryLine({
+    delivery,
+    pricing: data.deliveryPricing,
+    flatFee: data.deliveryFee ?? 0,
+    typing,
+    picked: !!picked,
+    quote,
+  });
+  // Null until delivery is known: no total is shown that the payment would not match.
+  const total = fee.amount === null ? null : priced.goodsTotal + fee.amount;
+  const quoteRefusal =
+    (quote.error?.raw as { code?: string } | undefined)?.code ===
+    "DELIVERY_ONE_VENDOR"
+      ? quote.error?.message
+      : null;
   const storeName = vendor.businessName ?? "this store";
   const served = new Set(vendor.serviceAreas.map((area) => area.id));
   const pickedArea = picked?.place.areaId ?? null;
@@ -298,14 +325,25 @@ export default function StoreCheckoutPage() {
               <dd className="tabular-nums">{formatNaira(priced.goodsTotal)}</dd>
             </div>
             {delivery && (
-              <div className="flex justify-between text-gray-600">
-                <dt>Delivery</dt>
-                <dd className="tabular-nums">{formatNaira(deliveryFee)}</dd>
+              <div className="flex justify-between gap-3 text-gray-600">
+                <dt>
+                  Delivery
+                  {fee.note && (
+                    <span className="block text-xs text-gray-400">
+                      {fee.note}
+                    </span>
+                  )}
+                </dt>
+                <dd className="tabular-nums">
+                  {fee.amount === null ? "—" : formatNaira(fee.amount)}
+                </dd>
               </div>
             )}
             <div className="flex justify-between pt-1 text-base font-bold text-gray-900">
               <dt>Total</dt>
-              <dd className="tabular-nums">{formatNaira(total)}</dd>
+              <dd className="tabular-nums">
+                {total === null ? "—" : formatNaira(total)}
+              </dd>
             </div>
           </dl>
         </section>
@@ -382,6 +420,11 @@ export default function StoreCheckoutPage() {
                 {picked && pickedArea && !outsideAreas && (
                   <p className="mt-1 text-xs font-bold text-green-700">
                     ✓ {storeName} delivers to {picked.place.areaName}.
+                  </p>
+                )}
+                {quoteRefusal && (
+                  <p role="alert" className="mt-1 text-xs text-red-600">
+                    {quoteRefusal}
                   </p>
                 )}
                 {outsideAreas && (
@@ -591,14 +634,21 @@ export default function StoreCheckoutPage() {
             <button
               type="submit"
               disabled={
-                checkout.isPending || !vendor.isOpen || !!priced.problem
+                checkout.isPending ||
+                !vendor.isOpen ||
+                !!priced.problem ||
+                // A price is coming: wait for it rather than pay a figure not shown.
+                (delivery && byDistance && !typing && quote.isFetching) ||
+                !!quoteRefusal
               }
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-recommend-orange py-3.5 text-base font-bold text-white hover:bg-[#D84A15] disabled:bg-gray-300"
             >
               <Lock size={16} aria-hidden />
               {checkout.isPending
                 ? "Starting payment…"
-                : `Pay ${formatNaira(total)}`}
+                : total === null
+                  ? "Pay"
+                  : `Pay ${formatNaira(total)}`}
             </button>
             <p className="mt-1.5 text-center text-[11px] text-gray-400">
               Paid securely with Paystack

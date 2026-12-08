@@ -1,6 +1,8 @@
 import { request } from "@/lib/api";
 import type {
+  CheckoutLine,
   CheckoutPayload,
+  DeliveryQuote,
   CheckoutResponse,
   OrderStatusView,
 } from "@/types";
@@ -10,6 +12,20 @@ export async function createCheckout(
   payload: CheckoutPayload
 ): Promise<CheckoutResponse> {
   return request<CheckoutResponse>("/checkout", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * What delivery will cost for this cart to this picked address — the figure checkout will
+ * charge, remembered by the server for ten minutes.
+ */
+export async function getDeliveryQuote(payload: {
+  items: CheckoutLine[];
+  deliveryPlace: { token: string };
+}): Promise<DeliveryQuote> {
+  return request<DeliveryQuote>("/checkout/delivery-quote", {
     method: "POST",
     body: JSON.stringify(payload),
   });

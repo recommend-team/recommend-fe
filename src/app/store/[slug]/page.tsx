@@ -121,7 +121,10 @@ export default function StorefrontPage() {
     : opensText(vendor.opensAt, now);
 
   const { priced } = cart;
-  const deliveryFee = data.deliveryFee ?? 0;
+  // Priced per trip once the buyer picks an address: the fee here is only a fallback,
+  // so no price is shown for it until checkout.
+  const byDistance = data.deliveryPricing === "BY_DISTANCE";
+  const deliveryFee = byDistance ? 0 : (data.deliveryFee ?? 0);
   const eta = data.deliveryEtaMinutes ?? 30;
   const etaText = `${Math.max(5, eta - 10)}–${eta} min`;
   const compact = forSale.length >= COMPACT_MENU_FROM;
@@ -304,7 +307,11 @@ export default function StorefrontPage() {
           <div>
             <p className="text-xs font-bold tracking-[0.08em] text-[#A9C9B5] uppercase">Delivery</p>
             <p className="mt-1 text-lg font-bold">
-              {deliveryFee > 0 ? `${formatNaira(deliveryFee)} · ` : ""}
+              {byDistance
+                ? "Priced by distance · "
+                : deliveryFee > 0
+                  ? `${formatNaira(deliveryFee)} · `
+                  : ""}
               {etaText}
             </p>
             <p className="mt-0.5 text-sm text-[#D6E6DC]">
@@ -472,9 +479,13 @@ export default function StorefrontPage() {
                 </ul>
                 <div className="mt-4 flex flex-col gap-2 border-t border-dashed border-[#D9D3C4] pt-3.5 text-[15px]">
                   <Row label="Items" value={formatNaira(priced.goodsTotal)} />
-                  {deliveryFee > 0 && <Row label="Delivery" value={formatNaira(deliveryFee)} />}
+                  {byDistance ? (
+                    <Row label="Delivery" value="At checkout" />
+                  ) : (
+                    deliveryFee > 0 && <Row label="Delivery" value={formatNaira(deliveryFee)} />
+                  )}
                   <div className="flex justify-between text-lg font-bold">
-                    <span>Total</span>
+                    <span>{byDistance ? "Before delivery" : "Total"}</span>
                     <span className="tabular-nums">{formatNaira(priced.goodsTotal + deliveryFee)}</span>
                   </div>
                 </div>
@@ -492,7 +503,11 @@ export default function StorefrontPage() {
                 <span className="flex min-w-0 flex-col">
                   <span className="text-[13px] text-[#5B5B55]">
                     {priced.count} {priced.count === 1 ? "item" : "items"}
-                    {deliveryFee > 0 ? ` · plus ${formatNaira(deliveryFee)} delivery` : ""}
+                    {byDistance
+                      ? " · plus delivery"
+                      : deliveryFee > 0
+                        ? ` · plus ${formatNaira(deliveryFee)} delivery`
+                        : ""}
                   </span>
                   <span className="text-[18px] font-bold tabular-nums">{formatNaira(priced.goodsTotal)}</span>
                 </span>

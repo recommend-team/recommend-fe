@@ -37,6 +37,13 @@ export interface CheckoutPayload {
   notes?: string;
 }
 
+/** `POST /checkout/delivery-quote` — what delivery will cost for this cart and address. */
+export interface DeliveryQuote {
+  deliveryFee: number;
+  /** QUOTE: the courier's price for this trip. FLAT: the standard fee. */
+  source: "QUOTE" | "FLAT" | null;
+}
+
 export interface CheckoutResponse {
   checkoutId: string;
   reference: string;
@@ -72,6 +79,13 @@ export interface OrderStatusView {
   createdAt: string;
   /** Set only while a rider has the order (or it waits at the counter). */
   deliveryCode: string | null;
+  /**
+   * The courier's live map of the rider, while it is on its way. Only when Recommend has
+   * turned it on. Absent from an older server.
+   */
+  trackingUrl?: string | null;
+  /** Who is bringing it, only while it is on its way. Absent from an older server. */
+  rider?: { name: string; phone: string | null } | null;
   vendors: {
     status: CheckoutStatus;
     /**
