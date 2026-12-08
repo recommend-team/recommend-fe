@@ -19,7 +19,14 @@ import Paginator from "@/components/atoms/admin/Paginator";
 import PageHeader from "@/components/atoms/admin/PageHeader";
 import AssignRiderDialog from "@/components/organisms/AssignRiderDialog";
 import {
+  CarrierBadge,
+  DeliveryDetails,
+  SendToGokadaButton,
+} from "@/components/organisms/GokadaDelivery";
+import { carrierOf, gokadaActions } from "@/lib/carrier";
+import {
   useAdminTransactions,
+  useGokadaPanel,
   useCompleteTransaction,
   useDispatchTransaction,
   useOverrideTransactionStatus,
@@ -66,18 +73,41 @@ const STATUS_LABELS: Record<OrderStatus | "ALL", string> = {
 const NEEDS_RIDER = "NEEDS_RIDER";
 /** Not a status either: with a rider for hours and not marked delivered. */
 const STUCK = "STUCK";
-type Filter = OrderStatus | "ALL" | typeof NEEDS_RIDER | typeof STUCK;
+/** Still waiting after Gokada's booking failed or went unanswered. */
+const BOOKING_FAILED = "BOOKING_FAILED";
+/** Still waiting after Gokada couldn't find a rider. */
+const NO_RIDER = "NO_RIDER";
+type Filter =
+  | OrderStatus
+  | "ALL"
+  | typeof NEEDS_RIDER
+  | typeof STUCK
+  | typeof BOOKING_FAILED
+  | typeof NO_RIDER;
 const FILTERS: Filter[] = [
   "ALL",
   NEEDS_RIDER,
   STUCK,
+  BOOKING_FAILED,
+  NO_RIDER,
   ...STATUSES.filter((s) => s !== "ALL"),
 ];
 const FILTER_LABELS: Record<Filter, string> = {
   ...STATUS_LABELS,
   [NEEDS_RIDER]: "Needs a rider",
   [STUCK]: "Stuck on its way",
+  [BOOKING_FAILED]: "Gokada booking failed",
+  [NO_RIDER]: "Gokada found no rider",
 };
+/** The filters that are not statuses. */
+const NOT_STATUSES: Filter[] = ["ALL", NEEDS_RIDER, STUCK, BOOKING_FAILED, NO_RIDER];
+
+const CARRIERS: Array<{ value: "" | "OWN" | "GOKADA" | "NONE"; label: string }> = [
+  { value: "", label: "Every carrier" },
+  { value: "OWN", label: "Our riders" },
+  { value: "GOKADA", label: "Gokada" },
+  { value: "NONE", label: "Not assigned" },
+];
 
 const SOURCES: Array<{ value: CheckoutSource | ""; label: string }> = [
   { value: "", label: "Every source" },
@@ -119,16 +149,21 @@ export default function AdminTransactionsPage() {
   // A rider's page links here with `?search=<reference>`.
   const [search, setSearch] = useState(() => fromUrl("search") ?? "");
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [carrier, setCarrier] = useState<"" | "OWN" | "GOKADA" | "NONE">("");
+  // Whether Gokada is on (so "Send to Gokada" can work), and whether it is the fake.
+  const gokada = useGokadaPanel();
+  const gokadaOn = gokada.data?.enabled ?? false;
+  const fake = gokada.data?.fake ?? false;
 
   const transactions = useAdminTransactions({
     page,
     limit: PAGE_SIZE,
-    status:
-      filter === "ALL" || filter === NEEDS_RIDER || filter === STUCK
-        ? undefined
-        : filter,
+    status: NOT_STATUSES.includes(filter) ? undefined : (filter as OrderStatus),
     needsRider: filter === NEEDS_RIDER || undefined,
     stuck: filter === STUCK || undefined,
+    carrierIssue:
+      filter === BOOKING_FAILED || filter === NO_RIDER ? filter : undefined,
+    carrier: carrier || undefined,
     source: source || undefined,
     search: search.trim() || undefined,
   });
@@ -174,6 +209,21 @@ export default function AdminTransactionsPage() {
               </option>
             ))}
           </select>
+          <select
+            value={carrier}
+            onChange={(e) => {
+              setCarrier(e.target.value as typeof carrier);
+              setPage(1);
+            }}
+            aria-label="Who carries it"
+            className="h-10 rounded-lg border border-gray-200 bg-white px-3 font-dm text-sm focus:outline-none focus:border-recommend-green"
+          >
+            {CARRIERS.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
           <div className="flex gap-2 flex-wrap">
             {FILTERS.map((f) => (
               <button
@@ -189,7 +239,7 @@ export default function AdminTransactionsPage() {
                     ? "bg-recommend-orange text-white"
                     : f === NEEDS_RIDER
                       ? "bg-orange-50 text-orange-700 hover:bg-orange-100"
-                      : f === STUCK
+                      : f === STUCK || f === BOOKING_FAILED || f === NO_RIDER
                         ? "bg-red-50 text-red-700 hover:bg-red-100"
                         : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                 }`}
@@ -238,6 +288,8 @@ export default function AdminTransactionsPage() {
                       ? "Every delivery has a rider."
                       : filter === STUCK
                         ? "Nothing is stuck on its way."
+                        : filter === BOOKING_FAILED || filter === NO_RIDER
+                        ? "Nothing Gokada gave up on is waiting."
                         : search
                         ? "No transactions match."
                         : "No transactions yet."}
@@ -248,6 +300,8 @@ export default function AdminTransactionsPage() {
                   <TransactionRow
                     key={t.id}
                     transaction={t}
+                    gokadaOn={gokadaOn}
+                    fake={fake}
                     expanded={expanded === t.id}
                     onToggle={() =>
                       setExpanded((current) => (current === t.id ? null : t.id))
@@ -276,10 +330,16 @@ export default function AdminTransactionsPage() {
 
 function TransactionRow({
   transaction,
+  gokadaOn,
+  fake,
   expanded,
   onToggle,
 }: {
   transaction: AdminTransactionSummary;
+  /** Gokada is switched on, so a delivery can be sent to it. */
+  gokadaOn: boolean;
+  /** It is the fake Gokada: show the buttons that play its rider. */
+  fake: boolean;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -294,10 +354,23 @@ function TransactionRow({
   // A pickup order is never dispatched — the buyer collects it — so it goes straight
   // from ready to delivered.
   // A delivery is dispatched only with a named rider; until then, assigning one is the
-  // action it is waiting for.
-  const canAssign = !isPickup && ASSIGNABLE.includes(transaction.status);
-  const needsRider = canAssign && !transaction.rider && transaction.status !== "DISPATCHED";
-  const canDispatch = transaction.status === "READY" && !isPickup && !!transaction.rider;
+  // action it is waiting for — unless Gokada has it, which finds its own rider.
+  // Once Gokada has named its rider, ours can't be put on it: take it back first.
+  const carrier = carrierOf(transaction);
+  const gokada = gokadaActions(transaction, gokadaOn);
+  const canAssign =
+    !isPickup && ASSIGNABLE.includes(transaction.status) && !gokada.assignLocked;
+  const needsRider =
+    canAssign &&
+    !transaction.rider &&
+    carrier !== "GOKADA" &&
+    transaction.status !== "DISPATCHED";
+  // Gokada's "picked up" dispatches it on its own; the button is the fallback for when
+  // that webhook never came.
+  const canDispatch =
+    transaction.status === "READY" &&
+    !isPickup &&
+    (!!transaction.rider || (carrier === "GOKADA" && !!transaction.carrier?.courier));
   const lifecycleError = dispatchOrder.error ?? completeOrder.error;
   const canComplete =
     transaction.status === "DISPATCHED" ||
@@ -364,9 +437,12 @@ function TransactionRow({
         </td>
         <td className="py-3 pr-4 text-gray-700">{itemCount}</td>
         <td className="py-3 pr-4 text-gray-700">
-          {transaction.deliveryFee > 0
-            ? formatNaira(transaction.deliveryFee)
-            : "—"}
+          {transaction.deliveryFee > 0 ? formatNaira(transaction.deliveryFee) : "—"}
+          {transaction.deliveryFee > 0 && transaction.deliveryFeeSource && (
+            <span className="mt-0.5 block text-[11px] text-gray-500">
+              {transaction.deliveryFeeSource === "QUOTE" ? "by distance" : "flat"}
+            </span>
+          )}
         </td>
         <EarningsCells transaction={transaction} />
         <td className="py-3 pr-4 font-bold text-gray-900">
@@ -428,6 +504,8 @@ function TransactionRow({
                 Assign rider
               </button>
             )}
+
+            <SendToGokadaButton transaction={transaction} gokadaOn={gokadaOn} />
 
             {canDispatch && (
               <button
@@ -568,6 +646,10 @@ function TransactionRow({
                   : " · not paid"}
               </div>
 
+              {!isPickup && (
+                <DeliveryDetails transaction={transaction} gokadaOn={gokadaOn} fake={fake} />
+              )}
+
               <OverrideControl reference={transaction.reference} />
               <StatusHistory reference={transaction.reference} />
             </div>
@@ -578,7 +660,6 @@ function TransactionRow({
   );
 }
 
-/** Who is carrying it — a phone call away — or that nobody is yet. */
 /**
  * What the vendors are owed and what Recommend keeps, from this payment. Grey while it
  * is unpaid; struck through once cancelled or refunded — neither is money anyone has.
@@ -617,13 +698,39 @@ function EarningsCells({ transaction }: { transaction: AdminTransactionSummary }
   );
 }
 
+/** Who is carrying it — a phone call away — or that nobody is yet. */
 function RiderCell({ transaction }: { transaction: AdminTransactionSummary }) {
   if (transaction.fulfillmentType === "PICKUP") {
     return <span className="text-xs text-gray-400">Pickup</span>;
   }
+  const courier = transaction.carrier?.courier;
+  if (carrierOf(transaction) === "GOKADA") {
+    return (
+      <div className="flex flex-col items-start gap-0.5">
+        <CarrierBadge transaction={transaction} />
+        {courier ? (
+          <>
+            <span className="text-gray-800">{courier.name}</span>
+            {courier.phone && (
+              <a
+                href={`tel:${courier.phone}`}
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-recommend-green"
+              >
+                <Phone size={11} /> {courier.phone}
+              </a>
+            )}
+          </>
+        ) : (
+          <span className="text-xs text-gray-500">Finding a rider</span>
+        )}
+      </div>
+    );
+  }
   if (transaction.rider) {
     return (
-      <div className="flex flex-col">
+      <div className="flex flex-col items-start gap-0.5">
+        <CarrierBadge transaction={transaction} />
         <span className="text-gray-800">{transaction.rider.name}</span>
         {transaction.rider.phone && (
           <a
@@ -644,8 +751,8 @@ function RiderCell({ transaction }: { transaction: AdminTransactionSummary }) {
 }
 
 /**
- * The six letters the customer reads out at the door.
- *
+ * The code the customer reads out at the door: six letters from us, or Gokada's four
+ * digits when Gokada carries it.
  */
 function DeliveryCode({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);

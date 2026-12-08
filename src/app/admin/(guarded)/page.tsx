@@ -23,8 +23,14 @@ import {
   ShieldCheck,
   Clock,
   TrendingUp,
+  Wallet,
 } from "lucide-react";
-import { usePlatformStats, usePendingApprovals, useCurrentUser } from "@/hooks";
+import {
+  usePlatformStats,
+  usePendingApprovals,
+  useCurrentUser,
+  useGokadaPanel,
+} from "@/hooks";
 import type { LucideIcon } from "lucide-react";
 
 const COLORS = ["#EF5A22", "#006837", "#FFD91D", "#5398e2"];
@@ -145,6 +151,8 @@ export default function AdminDashboardPage() {
           subtext="Recommend's share of transactions"
         />
       </div>
+
+      <GokadaWalletCard />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <ChartCard title="User distribution">
@@ -315,6 +323,50 @@ function RevenueCard({
         </span>
         {subtext && (
           <span className="text-xs font-dm text-gray-400">{subtext}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What is left in the Gokada wallet. Every booking is paid from it, so an empty wallet
+ * means deliveries quietly fall back to our riders — top it up before that happens.
+ * Hidden while Gokada is switched off.
+ */
+function GokadaWalletCard() {
+  const panel = useGokadaPanel();
+  const data = panel.data;
+  if (!data?.enabled) return null;
+
+  const tone = data.low ? "border-red-300 bg-red-50" : "border-[#FFD91D] bg-white";
+
+  return (
+    <div className={`rounded-2xl border p-5 md:p-6 flex items-center gap-4 ${tone}`}>
+      <div className="w-12 h-12 rounded-full bg-orange-50 flex items-center justify-center">
+        <Wallet size={20} className="text-recommend-orange" />
+      </div>
+      <div className="flex flex-col">
+        <span className="text-xs font-bold font-dm uppercase tracking-wide text-gray-500">
+          Gokada wallet{data.fake ? " · fake Gokada" : ""}
+        </span>
+        <span className="text-2xl font-bold font-dm text-gray-900">
+          {data.balance === null ? "—" : formatNaira(data.balance)}
+        </span>
+        {data.walletError ? (
+          <span className="text-xs font-dm text-red-700">
+            Couldn&apos;t read the wallet: {data.walletError}
+          </span>
+        ) : data.low ? (
+          <span className="text-xs font-bold font-dm text-red-700">
+            Below {formatNaira(data.alertBelow ?? 0)} — top it up, or new deliveries
+            can&apos;t be booked on Gokada.
+          </span>
+        ) : (
+          <span className="text-xs font-dm text-gray-400">
+            Pays for every Gokada delivery
+            {data.alertBelow !== null && ` · warns below ${formatNaira(data.alertBelow)}`}
+          </span>
         )}
       </div>
     </div>

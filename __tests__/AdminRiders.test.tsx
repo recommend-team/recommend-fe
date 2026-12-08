@@ -15,6 +15,10 @@ let riders: AdminRider[] = [];
 let ridersQuery: Record<string, unknown> = {};
 let transactions: AdminTransactionSummary[] = [];
 let transactionFilters: Record<string, unknown> = {};
+const sendMutate = jest.fn();
+const takeBackMutate = jest.fn();
+const fakeMutate = jest.fn();
+let gokadaPanel: Record<string, unknown> | undefined;
 
 jest.mock("@/hooks", () => ({
   useRiders: (filters: Record<string, unknown>) => {
@@ -32,6 +36,10 @@ jest.mock("@/hooks", () => ({
   useCompleteTransaction: () => ({ mutate: jest.fn(), isPending: false, error: null }),
   useOverrideTransactionStatus: () => ({ mutate: jest.fn(), isPending: false }),
   useTransactionHistory: () => ({ data: [], isLoading: false }),
+  useGokadaPanel: () => ({ data: gokadaPanel }),
+  useSendToGokada: () => ({ mutate: sendMutate, isPending: false, error: null }),
+  useTakeBackFromGokada: () => ({ mutate: takeBackMutate, isPending: false, error: null }),
+  useFakeGokadaAction: () => ({ mutate: fakeMutate, isPending: false, error: null }),
 }));
 
 const rider = (over: Partial<AdminRider> = {}): AdminRider => ({
@@ -80,6 +88,7 @@ beforeEach(() => {
   createState = {};
   riders = [];
   transactions = [];
+  gokadaPanel = undefined;
 });
 
 // ─── The rider picker ─────────────────────────────────────────────────────────
@@ -311,5 +320,134 @@ describe("Transactions — storefront follow-up", () => {
     } finally {
       window.history.replaceState(null, "", "/");
     }
+  });
+});
+
+describe("Transactions — Gokada", () => {
+  const row = (reference: string) => screen.getByText(reference).closest("tr")!;
+  const gokada = (over: Partial<NonNullable<AdminTransactionSummary["carrier"]>> = {}) => ({
+    name: "GOKADA" as const,
+    reference: "GK-1",
+    state: "BOOKED",
+    rawState: null,
+    attempts: 1,
+    bookedAt: "2026-10-06T09:05:00Z",
+    courier: null,
+    pickupCode: "1234",
+    dropoffCode: "5678",
+    trackingUrl: null,
+    fee: 1200,
+    feeSource: "QUOTE",
+    ...over,
+  });
+  const oneVendor = [
+    {
+      orderId: "o1",
+      vendorName: "Mama Put",
+      status: "READY" as const,
+      subtotal: 7000,
+      vendorAmount: 6300,
+      platformFee: 700,
+      items: [],
+    },
+  ] as unknown as AdminTransactionSummary["vendors"];
+
+  it("offers Gokada for a waiting delivery when Gokada is on", () => {
+    gokadaPanel = { enabled: true, fake: false };
+    transactions = [tx({ vendors: oneVendor })];
+    render(<AdminTransactionsPage />);
+
+    act(() => within(row("REC-AAA")).getByRole("button", { name: /Send to Gokada now/ }).click());
+    expect(sendMutate).toHaveBeenCalledWith("REC-AAA");
+  });
+
+  it("doesn't offer Gokada while it is switched off", () => {
+    transactions = [tx({ vendors: oneVendor })];
+    render(<AdminTransactionsPage />);
+
+    expect(within(row("REC-AAA")).queryByRole("button", { name: /Send to Gokada/ })).not.toBeInTheDocument();
+  });
+
+  it("shows Gokada finding a rider, without asking for one of ours", () => {
+    gokadaPanel = { enabled: true, fake: false };
+    transactions = [tx({ vendors: oneVendor, carrier: gokada() })];
+    render(<AdminTransactionsPage />);
+
+    const r = row("REC-AAA");
+    expect(within(r).getByText("Gokada")).toBeInTheDocument();
+    expect(within(r).getByText("Finding a rider")).toBeInTheDocument();
+    expect(within(r).queryByRole("button", { name: /Assign rider/ })).not.toBeInTheDocument();
+    expect(within(r).queryByRole("button", { name: /Send to Gokada/ })).not.toBeInTheDocument();
+  });
+
+  it("locks our riders out once Gokada's rider is named, and lets it be dispatched", () => {
+    gokadaPanel = { enabled: true, fake: false };
+    transactions = [
+      tx({
+        vendors: oneVendor,
+        carrier: gokada({
+          state: "ASSIGNED",
+          courier: { name: "Tunde Gokada", phone: "+2348099999999", externalId: "GKR-7" },
+        }),
+      }),
+    ];
+    render(<AdminTransactionsPage />);
+
+    const r = row("REC-AAA");
+    expect(within(r).getByText("Tunde Gokada")).toBeInTheDocument();
+    expect(within(r).queryByRole("button", { name: /Assign rider|Change rider/ })).not.toBeInTheDocument();
+    expect(within(r).getByRole("button", { name: /Dispatch/ })).toBeInTheDocument();
+  });
+
+  it("shows the codes and the money, and takes it back before pickup", () => {
+    gokadaPanel = { enabled: true, fake: false };
+    transactions = [tx({ vendors: oneVendor, carrier: gokada(), deliveryFeeSource: "QUOTE" })];
+    render(<AdminTransactionsPage />);
+
+    act(() => screen.getByText("REC-AAA").click());
+
+    expect(screen.getByText("1234")).toBeInTheDocument();
+    expect(screen.getByText("5678")).toBeInTheDocument();
+    const money = screen.getByText(/^Charged/).closest("div")!;
+    expect(money).toHaveTextContent(/Charged ₦1,500.*Gokada ₦1,200.*\+₦300/);
+    act(() => screen.getByRole("button", { name: /Take back from Gokada/ }).click());
+    expect(takeBackMutate).toHaveBeenCalledWith("REC-AAA");
+    expect(screen.queryByRole("button", { name: "Rider accepts" })).not.toBeInTheDocument();
+  });
+
+  it("can't take it back once Gokada's rider has it", () => {
+    gokadaPanel = { enabled: true, fake: false };
+    transactions = [tx({ vendors: oneVendor, carrier: gokada({ state: "PICKED_UP" }) })];
+    render(<AdminTransactionsPage />);
+
+    act(() => screen.getByText("REC-AAA").click());
+
+    expect(screen.queryByRole("button", { name: /Take back/ })).not.toBeInTheDocument();
+  });
+
+  it("plays Gokada's rider on the fake", () => {
+    gokadaPanel = { enabled: true, fake: true };
+    transactions = [tx({ vendors: oneVendor, carrier: gokada() })];
+    render(<AdminTransactionsPage />);
+
+    act(() => screen.getByText("REC-AAA").click());
+    act(() => screen.getByRole("button", { name: "Rider accepts" }).click());
+
+    expect(fakeMutate).toHaveBeenCalledWith({ carrierReference: "GK-1", action: "assign" });
+  });
+
+  it("filters by carrier and by what Gokada gave up on", () => {
+    render(<AdminTransactionsPage />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Who carries it" }), {
+      target: { value: "GOKADA" },
+    });
+    expect(transactionFilters).toMatchObject({ carrier: "GOKADA" });
+
+    act(() => screen.getByRole("button", { name: "Gokada booking failed" }).click());
+    expect(transactionFilters).toMatchObject({ carrierIssue: "BOOKING_FAILED", status: undefined });
+
+    act(() => screen.getByRole("button", { name: "Gokada found no rider" }).click());
+    expect(transactionFilters).toMatchObject({ carrierIssue: "NO_RIDER" });
   });
 });
