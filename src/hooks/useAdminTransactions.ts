@@ -10,6 +10,7 @@ import {
   getGokadaPanel,
   getTransactionHistory,
   overrideTransactionStatus,
+  refundTransaction,
   sendToGokada,
   takeBackFromGokada,
   verifyAdminTransaction,
@@ -82,6 +83,27 @@ export function useCompleteTransaction() {
 
 export function useOverrideTransactionStatus() {
   return useLifecycleAction(overrideTransactionStatus);
+}
+
+/**
+ * Record a refund paid outside the system. It can take money back from a vendor, so the
+ * vendor pages refresh too.
+ */
+export function useRefundTransaction() {
+  const queryClient = useQueryClient();
+
+  return useMutation<
+    AdminTransactionSummary,
+    ApiError,
+    Parameters<typeof refundTransaction>[0]
+  >({
+    mutationFn: refundTransaction,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "vendors"] });
+    },
+  });
 }
 
 /** Fetched only when the history panel is actually open. */

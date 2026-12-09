@@ -194,6 +194,7 @@ export async function getAdminTransactions(
       needsRider: params.needsRider ? "true" : undefined,
       source: params.source,
       stuck: params.stuck ? "true" : undefined,
+      refundDue: params.refundDue ? "true" : undefined,
       carrier: params.carrier,
       carrierIssue: params.carrierIssue,
     })}`
@@ -308,6 +309,28 @@ export async function overrideTransactionStatus(input: {
     {
       method: "PATCH",
       body: JSON.stringify({ status: input.status, note: input.note }),
+    }
+  );
+}
+
+/**
+ * Record a refund the team has paid the buyer outside the system: the whole order, or one
+ * vendor's part (`vendorOrderId`). A part already delivered has what it earned its
+ * vendor taken back from their wallet; the server does that, once.
+ */
+export async function refundTransaction(input: {
+  reference: string;
+  vendorOrderId?: string;
+  note: string;
+}): Promise<AdminTransactionSummary> {
+  return request<AdminTransactionSummary>(
+    `/admin/transactions/${encodeURIComponent(input.reference)}/refund`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        vendorOrderId: input.vendorOrderId,
+        note: input.note,
+      }),
     }
   );
 }

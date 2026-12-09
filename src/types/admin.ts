@@ -347,6 +347,8 @@ export interface AdminTransactionSummary {
   dispatchedAt: string | null;
   /** With its rider longer than the server's limit (3 hours), not delivered. */
   stuck: boolean;
+  /** Paid for, cancelled, and not yet refunded: the buyer is owed. Absent from an older server. */
+  refundDue?: boolean;
   vendors: {
     orderId: string;
     vendorId: string;
@@ -648,6 +650,8 @@ export interface TransactionListFilters extends PaginationParams {
   source?: CheckoutSource;
   /** With a rider for hours and not delivered. */
   stuck?: boolean;
+  /** Paid for, cancelled, and not yet refunded. */
+  refundDue?: boolean;
   /** Who carries it. */
   carrier?: "OWN" | "GOKADA" | "NONE";
   /** Still waiting after Gokada gave up. */

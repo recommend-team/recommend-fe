@@ -30,6 +30,7 @@ import {
   useCompleteTransaction,
   useDispatchTransaction,
   useOverrideTransactionStatus,
+  useRefundTransaction,
   useTransactionHistory,
   useVerifyTransaction,
 } from "@/hooks";
@@ -77,17 +78,21 @@ const STUCK = "STUCK";
 const BOOKING_FAILED = "BOOKING_FAILED";
 /** Still waiting after Gokada couldn't find a rider. */
 const NO_RIDER = "NO_RIDER";
+/** Paid for, cancelled, and not refunded yet: a buyer is owed. */
+const REFUND_DUE = "REFUND_DUE";
 type Filter =
   | OrderStatus
   | "ALL"
   | typeof NEEDS_RIDER
   | typeof STUCK
   | typeof BOOKING_FAILED
-  | typeof NO_RIDER;
+  | typeof NO_RIDER
+  | typeof REFUND_DUE;
 const FILTERS: Filter[] = [
   "ALL",
   NEEDS_RIDER,
   STUCK,
+  REFUND_DUE,
   BOOKING_FAILED,
   NO_RIDER,
   ...STATUSES.filter((s) => s !== "ALL"),
@@ -98,9 +103,17 @@ const FILTER_LABELS: Record<Filter, string> = {
   [STUCK]: "Stuck on its way",
   [BOOKING_FAILED]: "Gokada booking failed",
   [NO_RIDER]: "Gokada found no rider",
+  [REFUND_DUE]: "Refund due",
 };
 /** The filters that are not statuses. */
-const NOT_STATUSES: Filter[] = ["ALL", NEEDS_RIDER, STUCK, BOOKING_FAILED, NO_RIDER];
+const NOT_STATUSES: Filter[] = [
+  "ALL",
+  NEEDS_RIDER,
+  STUCK,
+  BOOKING_FAILED,
+  NO_RIDER,
+  REFUND_DUE,
+];
 
 const CARRIERS: Array<{ value: "" | "OWN" | "GOKADA" | "NONE"; label: string }> = [
   { value: "", label: "Every carrier" },
@@ -116,7 +129,10 @@ const SOURCES: Array<{ value: CheckoutSource | ""; label: string }> = [
   { value: "ADMIN", label: "Placed by admin" },
 ];
 
-/** Links into this page: `?stuck=true` (the alert), `?source=`, `?search=<reference>`. */
+/**
+ * Links into this page: `?stuck=true` (the alert), `?refundDue=true`, `?source=`,
+ * `?search=<reference>`.
+ */
 function fromUrl(name: string): string | null {
   return typeof window === "undefined"
     ? null
@@ -140,7 +156,11 @@ function formatNaira(n: number): string {
 export default function AdminTransactionsPage() {
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<Filter>(() =>
-    fromUrl("stuck") === "true" ? STUCK : "ALL"
+    fromUrl("stuck") === "true"
+      ? STUCK
+      : fromUrl("refundDue") === "true"
+        ? REFUND_DUE
+        : "ALL"
   );
   const [source, setSource] = useState<CheckoutSource | "">(() => {
     const value = fromUrl("source");
@@ -161,6 +181,7 @@ export default function AdminTransactionsPage() {
     status: NOT_STATUSES.includes(filter) ? undefined : (filter as OrderStatus),
     needsRider: filter === NEEDS_RIDER || undefined,
     stuck: filter === STUCK || undefined,
+    refundDue: filter === REFUND_DUE || undefined,
     carrierIssue:
       filter === BOOKING_FAILED || filter === NO_RIDER ? filter : undefined,
     carrier: carrier || undefined,
@@ -239,7 +260,10 @@ export default function AdminTransactionsPage() {
                     ? "bg-recommend-orange text-white"
                     : f === NEEDS_RIDER
                       ? "bg-orange-50 text-orange-700 hover:bg-orange-100"
-                      : f === STUCK || f === BOOKING_FAILED || f === NO_RIDER
+                      : f === STUCK ||
+                          f === BOOKING_FAILED ||
+                          f === NO_RIDER ||
+                          f === REFUND_DUE
                         ? "bg-red-50 text-red-700 hover:bg-red-100"
                         : "bg-gray-100 text-gray-600 hover:bg-gray-200"
                 }`}
@@ -451,6 +475,11 @@ function TransactionRow({
         <td className="py-3 pr-4">
           <div className="flex flex-col items-start gap-1">
             <StatusPill status={transaction.status} />
+            {transaction.refundDue && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-700 whitespace-nowrap">
+                Refund due
+              </span>
+            )}
             {transaction.stuck && transaction.dispatchedAt && (
               <span
                 className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-700 whitespace-nowrap"
@@ -650,6 +679,7 @@ function TransactionRow({
                 <DeliveryDetails transaction={transaction} gokadaOn={gokadaOn} fake={fake} />
               )}
 
+              <RefundControl transaction={transaction} />
               <OverrideControl reference={transaction.reference} />
               <StatusHistory reference={transaction.reference} />
             </div>
@@ -845,6 +875,133 @@ function OverrideControl({ reference }: { reference: string }) {
   );
 }
 
+/** Where a refund can be recorded: paid, and not with a rider or already refunded. */
+const REFUNDABLE: OrderStatus[] = ["PAID", "READY", "COMPLETED", "CANCELLED", "PROCESSING"];
+
+/**
+ * Record a refund the team has already paid the buyer, by transfer or from Paystack — the
+ * money itself never moves here. The whole order, or one vendor's part. A part that was
+ * delivered has what it earned its vendor taken back from their wallet; the server does
+ * that, once, and refuses while a rider or Gokada has the order.
+ */
+function RefundControl({ transaction }: { transaction: AdminTransactionSummary }) {
+  const refund = useRefundTransaction();
+  const [part, setPart] = useState<string>("ALL");
+  const [note, setNote] = useState("");
+  const [confirming, setConfirming] = useState(false);
+
+  if (!transaction.paidAt || !REFUNDABLE.includes(transaction.status)) return null;
+
+  const open = transaction.vendors.filter((vendor) => vendor.status !== "REFUNDED");
+  if (open.length === 0) return null;
+
+  // The whole order is everything not yet refunded, and the delivery fee with it.
+  const wholeAmount =
+    open.reduce((sum, vendor) => sum + vendor.subtotal, 0) + transaction.deliveryFee;
+  const chosen = open.find((vendor) => vendor.orderId === part);
+  const amount = chosen ? chosen.subtotal : wholeAmount;
+  const delivered = (chosen ? [chosen] : open).filter(
+    (vendor) => vendor.status === "COMPLETED"
+  );
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-gray-200 pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-bold uppercase tracking-wide text-gray-500">
+          Refund
+        </span>
+        <select
+          value={part}
+          onChange={(e) => {
+            setPart(e.target.value);
+            setConfirming(false);
+          }}
+          className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-xs font-dm focus:outline-none focus:border-recommend-green"
+        >
+          <option value="ALL">Whole order ({formatNaira(wholeAmount)})</option>
+          {open.length > 1 &&
+            open.map((vendor) => (
+              <option key={vendor.orderId} value={vendor.orderId}>
+                {vendor.vendorName ?? "A vendor"}&apos;s part ({formatNaira(vendor.subtotal)})
+              </option>
+            ))}
+        </select>
+        <input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="How was the buyer paid back? (transfer ref, account)"
+          className="h-8 flex-1 min-w-[240px] rounded-lg border border-gray-200 bg-white px-2 text-xs font-dm focus:outline-none focus:border-recommend-green"
+        />
+        {!confirming ? (
+          <button
+            onClick={() => setConfirming(true)}
+            disabled={note.trim().length < 3 || refund.isPending}
+            className="h-8 rounded-lg bg-red-600 px-3 text-xs font-bold font-dm text-white hover:bg-red-700 disabled:opacity-40"
+          >
+            Record refund
+          </button>
+        ) : (
+          <>
+            <button
+              onClick={() =>
+                refund.mutate(
+                  {
+                    reference: transaction.reference,
+                    vendorOrderId: chosen?.orderId,
+                    note: note.trim(),
+                  },
+                  {
+                    onSuccess: () => {
+                      setNote("");
+                      setPart("ALL");
+                      setConfirming(false);
+                    },
+                    onError: () => setConfirming(false),
+                  }
+                )
+              }
+              disabled={refund.isPending}
+              className="h-8 rounded-lg bg-red-600 px-3 text-xs font-bold font-dm text-white hover:bg-red-700 disabled:opacity-40"
+            >
+              {refund.isPending ? "Recording…" : `Yes, ${formatNaira(amount)} was refunded`}
+            </button>
+            <button
+              onClick={() => setConfirming(false)}
+              className="h-8 rounded-lg border border-gray-200 px-3 text-xs font-bold font-dm text-gray-700 hover:bg-gray-50"
+            >
+              Not yet
+            </button>
+          </>
+        )}
+      </div>
+      <p className="text-xs text-gray-500">
+        Pay the buyer first, then record it here. It can&apos;t be undone.
+        {delivered.length > 0 &&
+          ` Already delivered, so ${delivered
+            .map(
+              (vendor) =>
+                `${formatNaira(vendor.vendorAmount)} comes back from ${vendor.vendorName ?? "the vendor"}'s wallet`
+            )
+            .join(" and ")} — their balance can go below zero until their next earnings.`}
+      </p>
+      {refund.isError && (
+        <span className="text-xs text-red-600">
+          {refund.error?.message || "Couldn't record the refund."}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Who did it, in words: "BUYER" is not how anyone talks. */
+const ACTORS: Record<string, string> = {
+  BUYER: "the buyer",
+  VENDOR: "the vendor",
+  RIDER: "the rider",
+  ADMIN: "an admin",
+  SYSTEM: "the system",
+};
+
 /** Who moved this order, from what to what, and why. */
 function StatusHistory({ reference }: { reference: string }) {
   const [open, setOpen] = useState(false);
@@ -883,7 +1040,9 @@ function StatusHistory({ reference }: { reference: string }) {
               <span className="text-gray-800">
                 {event.fromStatus} → <b>{event.toStatus}</b>
               </span>
-              <span className="text-gray-500">by {event.actorType}</span>
+              <span className="text-gray-500">
+                by {ACTORS[event.actorType] ?? event.actorType.toLowerCase()}
+              </span>
               {event.note && (
                 <span className="text-gray-500 italic">“{event.note}”</span>
               )}
