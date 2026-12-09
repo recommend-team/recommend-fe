@@ -40,6 +40,21 @@ export async function getOrderStatus(
 }
 
 /**
+ * The buyer cancelling the whole order, proven with the phone number it was placed with.
+ * Refused with the reason (worded for the buyer) once a vendor has it ready or a rider
+ * has it. Answers with the order as it now stands.
+ */
+export async function cancelOrder(
+  reference: string,
+  phone: string
+): Promise<OrderStatusView> {
+  return request<OrderStatusView>(
+    `/checkout/${encodeURIComponent(reference)}/cancel`,
+    { method: "POST", body: JSON.stringify({ phone }) }
+  );
+}
+
+/**
  * Ask Paystack directly whether this order was paid. For the moment a buyer lands back
  * here before Paystack's webhook has — it settles the order the same way the webhook does.
  */

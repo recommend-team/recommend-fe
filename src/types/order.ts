@@ -86,6 +86,13 @@ export interface OrderStatusView {
   trackingUrl?: string | null;
   /** Who is bringing it, only while it is on its way. Absent from an older server. */
   rider?: { name: string; phone: string | null } | null;
+  /**
+   * The buyer can still cancel it themselves: paid, no vendor has it ready, no rider.
+   * Decided by the server. Absent from an older server.
+   */
+  canCancel?: boolean;
+  /** Why not, worded for the buyer. Null when they can. */
+  cancelBlockedReason?: string | null;
   vendors: {
     status: CheckoutStatus;
     /**

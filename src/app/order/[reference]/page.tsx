@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Check, Copy, MessageCircle, Phone, RefreshCw } from "lucide-react";
-import { getOrderStatus, verifyOrder } from "@/services";
+import { cancelOrder, getOrderStatus, verifyOrder } from "@/services";
 import { CUSTOMER_APP_URL } from "@/lib/links";
 import {
   SUPPORT_PHONE as CONTACT_PHONE,
@@ -129,15 +129,27 @@ export default function OrderPage() {
           <h1 className="text-xl font-bold text-gray-900">
             This order was {view.order.status === "REFUNDED" ? "refunded" : "cancelled"}
           </h1>
-          <p className="mt-2 text-sm text-gray-500">
-            Questions about order {reference}? Call us.
-          </p>
+          {view.order.status === "CANCELLED" && view.order.paidAt ? (
+            <p className="mt-2 text-sm text-gray-500">
+              Our team will refund you {formatNaira(view.order.totalAmount)}, the full
+              amount you paid for order {reference}.
+            </p>
+          ) : (
+            <p className="mt-2 text-sm text-gray-500">
+              Questions about order {reference}? Call us.
+            </p>
+          )}
           <SupportCard />
         </div>
       )}
 
       {view.state === "paid" && (
-        <Paid order={view.order} followHref={followHref} hasEmail={!!mine} />
+        <Paid
+          order={view.order}
+          followHref={followHref}
+          hasEmail={!!mine}
+          onChanged={(order) => setView(viewOf(order))}
+        />
       )}
     </div>
   );
@@ -147,10 +159,12 @@ function Paid({
   order,
   followHref,
   hasEmail,
+  onChanged,
 }: {
   order: OrderStatusView;
   followHref: string;
   hasEmail: boolean;
+  onChanged: (order: OrderStatusView) => void;
 }) {
   const delivery = order.fulfillmentType === "DELIVERY";
   const items = order.vendors.flatMap((vendor) => vendor.items);
@@ -217,8 +231,105 @@ function Paid({
           : "Sign in with the email you paid with to see your order and every update."}
       </p>
 
+      {order.canCancel && <CancelCard order={order} onChanged={onChanged} />}
+
       <SupportCard />
     </>
+  );
+}
+
+/**
+ * Cancel, while the server says it still can be. The phone number it was placed with is
+ * the proof: the reference alone is in emails and links, and must not be enough.
+ */
+function CancelCard({
+  order,
+  onChanged,
+}: {
+  order: OrderStatusView;
+  onChanged: (order: OrderStatusView) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      onChanged(await cancelOrder(order.reference, phone));
+    } catch (failure) {
+      setError(
+        failure instanceof Error && failure.message
+          ? failure.message
+          : "We couldn't cancel that just now. Please try again."
+      );
+      // Too late now (a vendor got there first): show the order as it is.
+      const fresh = await getOrderStatus(order.reference).catch(() => null);
+      if (fresh && !fresh.canCancel) onChanged(fresh);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-4 w-full rounded-2xl border border-gray-200 py-3 text-sm font-bold text-red-700 hover:bg-red-50"
+      >
+        Cancel order
+      </button>
+    );
+  }
+
+  return (
+    <form
+      className="mt-4 rounded-2xl border border-gray-200 p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <p className="text-sm text-gray-800">
+        Cancel the whole order? Our team will refund you{" "}
+        {formatNaira(order.totalAmount)}.
+      </p>
+      <label className="mt-3 block text-xs font-bold uppercase tracking-wider text-gray-500">
+        The phone number you ordered with
+        <input
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel"
+          value={phone}
+          onChange={(event) => setPhone(event.target.value)}
+          placeholder="0801 234 5678"
+          className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-base font-normal normal-case tracking-normal text-gray-900 outline-none focus:border-[#006837]"
+        />
+      </label>
+      {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            setError(null);
+          }}
+          className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-bold text-gray-800 hover:bg-gray-50"
+        >
+          Keep it
+        </button>
+        <button
+          type="submit"
+          disabled={sending || phone.trim().length < 7}
+          className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-60"
+        >
+          {sending ? "Cancelling…" : "Yes, cancel it"}
+        </button>
+      </div>
+    </form>
   );
 }
 
